@@ -1,0 +1,30 @@
+services:
+  btf-platform:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: btf-platform:1.0.0
+    container_name: btf-platform
+    restart: unless-stopped
+    ports:
+      - "${BTF_HOST_PORT:-8080}:8080"
+      # Compatibility alias for harnesses that probe port 8000.
+      - "8000:8080"
+    environment:
+      BTF_HOST: "0.0.0.0"
+      BTF_PORT: "8080"
+      BTF_DATA_DIR: "/data"
+      BTF_SAMPLES_DIR: "/app/samples"
+      BTF_SEED_LIBRARY: "1"
+    volumes:
+      - btf-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 8s
+      retries: 6
+
+volumes:
+  btf-data:
+    name: btf-platform-data

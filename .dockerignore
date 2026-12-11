@@ -1,0 +1,11 @@
+.git
+.gitignore
+data/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/
+tests/
+scripts/
+*.log
+/tmp/

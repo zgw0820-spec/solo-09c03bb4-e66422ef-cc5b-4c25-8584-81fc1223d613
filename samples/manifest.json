@@ -1,0 +1,456 @@
+{
+  "format": "btf-platform-samples/v1",
+  "magic": "0xEB9F",
+  "endian": "little",
+  "version": 1,
+  "fixtures": [
+    {
+      "id": "valid_minimal",
+      "file": "valid_minimal.btf",
+      "category": "legal",
+      "verdict": "valid",
+      "size": 45,
+      "sha256": "24d02eaddcd032ce9b2fbaa972588be541cf505f6b19bebe32a346a37dc6a887",
+      "description": "Smallest legal 64-bit LE BTF v1: one signed INT.",
+      "library_allowed": true,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 1,
+      "kind_counts": {
+        "INT": 1
+      }
+    },
+    {
+      "id": "valid_whitelist",
+      "file": "valid_whitelist.btf",
+      "category": "legal-whitelist",
+      "verdict": "valid",
+      "size": 358,
+      "sha256": "72d61ea7422c9a8bdc37aefcaa05f015000a8e18b7ec680d2f0ee16821a7174c",
+      "description": "All seven library kinds INT/PTR/STRUCT/UNION/FWD/TYPEDEF/CONST with an allowed PTR ring.",
+      "library_allowed": true,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 11,
+      "kind_counts": {
+        "CONST": 1,
+        "FWD": 1,
+        "INT": 3,
+        "PTR": 2,
+        "STRUCT": 2,
+        "TYPEDEF": 1,
+        "UNION": 1
+      }
+    },
+    {
+      "id": "valid_ptr_cycle",
+      "file": "valid_ptr_cycle.btf",
+      "category": "legal-ptr-cycle",
+      "verdict": "valid",
+      "size": 109,
+      "sha256": "d8762a5b58173943ac9a65183e1e8f6d2077720a49b237050932bda526c73773",
+      "description": "struct node { int value; struct node *next; } PTR-only cycle.",
+      "library_allowed": true,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 3,
+      "kind_counts": {
+        "INT": 1,
+        "PTR": 1,
+        "STRUCT": 1
+      }
+    },
+    {
+      "id": "valid_ambiguous_root",
+      "file": "valid_ambiguous_root.btf",
+      "category": "legal-ambiguous-name",
+      "verdict": "valid",
+      "size": 106,
+      "sha256": "1dc88d15a76df94db7a3bd650543da7bef54306a92261e4f554422cb6ec70279",
+      "description": "Two STRUCT records named dup_name (root ambiguity scenario).",
+      "library_allowed": false,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 3,
+      "kind_counts": {
+        "INT": 1,
+        "STRUCT": 2
+      }
+    },
+    {
+      "id": "valid_probe_demo_a",
+      "file": "valid_probe_demo_a.btf",
+      "category": "probe-scenario",
+      "verdict": "valid",
+      "size": 831,
+      "sha256": "58d882c1fab188b8e66d1789bb9def5639fafeccbcb1b86776e44895f07974a0",
+      "description": "Rich task_struct kernel variant A: anonymous container, packed bitfields, modifiers/typedef, PTR deref chains, PTR cycle, un-traversed named PTR target (ctx_struct) and unrelated markers.",
+      "library_allowed": false,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 20,
+      "kind_counts": {
+        "INT": 7,
+        "PTR": 5,
+        "STRUCT": 7,
+        "TYPEDEF": 1
+      }
+    },
+    {
+      "id": "valid_probe_demo_b",
+      "file": "valid_probe_demo_b.btf",
+      "category": "probe-scenario",
+      "verdict": "valid",
+      "size": 831,
+      "sha256": "3afa1476e0eb9100ecd591ec052b55910d3ed484962771a7b659227b456c1d25",
+      "description": "Same names/types as variant A with shifted offsets for multi-kernel relocation tests.",
+      "library_allowed": false,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 20,
+      "kind_counts": {
+        "INT": 7,
+        "PTR": 5,
+        "STRUCT": 7,
+        "TYPEDEF": 1
+      }
+    },
+    {
+      "id": "valid_32mb",
+      "file": "valid_32mb.btf",
+      "category": "large-packet",
+      "verdict": "valid",
+      "size": 33554432,
+      "sha256": "614549d28f443cc03ea0f3bc2c53bcb4f99d98c53663497849f47d3434c106d0",
+      "description": "~32 MiB legal packet (compact PTR records plus NUL-padded string section) for memory/streaming acceptance.",
+      "library_allowed": false,
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "type_count": 107547,
+      "kind_counts": {
+        "INT": 1,
+        "STRUCT": 107546
+      }
+    },
+    {
+      "id": "bad_magic_swapped",
+      "file": "bad_magic_swapped.btf",
+      "category": "bad-magic",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "76b46b94990b39e85eb34316564c9dd6d325afe89ff048b1d66ad706f8d2cc88",
+      "description": "Magic word bytes are EB 9F (u16 0x9FEB), not the LE 0xEB9F (9F EB).",
+      "library_allowed": false,
+      "expect": {
+        "code": "bad_magic",
+        "offset": 0
+      },
+      "observed": {
+        "code": "bad_magic",
+        "offset": 0
+      }
+    },
+    {
+      "id": "bad_version",
+      "file": "bad_version.btf",
+      "category": "bad-version",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "04361fb2728ff49c084362a5a66ac098ccf2420150e79c962bde747c73fd0ac2",
+      "description": "BTF version byte set to 2.",
+      "library_allowed": false,
+      "expect": {
+        "code": "bad_version",
+        "offset": 2
+      },
+      "observed": {
+        "code": "bad_version",
+        "offset": 2
+      }
+    },
+    {
+      "id": "bad_section_type_oob",
+      "file": "bad_section_type_oob.btf",
+      "category": "section-oob",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "40e3008ef8fbac4a39ab8c03bc4b0ffc96a26b2153b4b955fe19ec3b351c3b6c",
+      "description": "type_len extends the type section past end of packet.",
+      "library_allowed": false,
+      "expect": {
+        "code": "section_length_oob",
+        "offset": 12
+      },
+      "observed": {
+        "code": "section_length_oob",
+        "offset": 12
+      }
+    },
+    {
+      "id": "bad_section_str_oob",
+      "file": "bad_section_str_oob.btf",
+      "category": "section-oob",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "89c1896b0b01f5f5b0074df42f2880974f71d46e0590219c44bce708a157817e",
+      "description": "str_len extends the string section past end of packet.",
+      "library_allowed": false,
+      "expect": {
+        "code": "section_length_oob",
+        "offset": 20
+      },
+      "observed": {
+        "code": "section_length_oob",
+        "offset": 20
+      }
+    },
+    {
+      "id": "bad_section_overlap",
+      "file": "bad_section_overlap.btf",
+      "category": "section-overlap",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "996e8f6d5bab311e3b2973f8d35cb4776e55a44297f62d38e8afe999c0286445",
+      "description": "str_off=8 places the string section inside the type section; first overlap byte is absolute offset 32.",
+      "library_allowed": false,
+      "expect": {
+        "code": "sections_overlap",
+        "offset": 32
+      },
+      "observed": {
+        "code": "sections_overlap",
+        "offset": 32
+      }
+    },
+    {
+      "id": "bad_string_leading_nul",
+      "file": "bad_string_leading_nul.btf",
+      "category": "string-nul",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "c964f10597511776f8275be9b6fd53dd06ec5b356e88ef006d19639987676bbe",
+      "description": "String section first byte (absolute 40) is 'Z' not NUL.",
+      "library_allowed": false,
+      "expect": {
+        "code": "string_missing_leading_nul",
+        "offset": 40
+      },
+      "observed": {
+        "code": "string_missing_leading_nul",
+        "offset": 40
+      }
+    },
+    {
+      "id": "bad_string_trailing_nul",
+      "file": "bad_string_trailing_nul.btf",
+      "category": "string-nul",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "ae69fe7fa67faf37f0545d249003832ceb9f293d6b621a0029c34bd5c5bbe6ca",
+      "description": "Final string-section byte is 'Q' not NUL; offset is file_size-1 (recorded at generation).",
+      "library_allowed": false,
+      "expect": {
+        "code": "string_missing_trailing_nul",
+        "offset": 44
+      },
+      "observed": {
+        "code": "string_missing_trailing_nul",
+        "offset": 44
+      }
+    },
+    {
+      "id": "bad_string_name_oob",
+      "file": "bad_string_name_oob.btf",
+      "category": "string-oob",
+      "verdict": "invalid",
+      "size": 45,
+      "sha256": "1d32d4985b603e978df23673af1711558fc4913cb6fc63bd9a3d78e1ac37b763",
+      "description": "First type name_off=1000 beyond str_len=5; field at 24.",
+      "library_allowed": false,
+      "expect": {
+        "code": "name_offset_oob",
+        "offset": 24
+      },
+      "observed": {
+        "code": "name_offset_oob",
+        "offset": 24
+      }
+    },
+    {
+      "id": "bad_void_record",
+      "file": "bad_void_record.btf",
+      "category": "illegal-void",
+      "verdict": "invalid",
+      "size": 37,
+      "sha256": "24e200370af4189253fec019657b5eb77ad39c9dc4722b71c3fd0e354853a1ba",
+      "description": "Type record with kind=0 (BTF_KIND_UNKN/void record) at info field offset 28.",
+      "library_allowed": false,
+      "expect": {
+        "code": "illegal_type_kind",
+        "offset": 28
+      },
+      "observed": {
+        "code": "illegal_type_kind",
+        "offset": 28
+      }
+    },
+    {
+      "id": "bad_illegal_kind",
+      "file": "bad_illegal_kind.btf",
+      "category": "illegal-type",
+      "verdict": "invalid",
+      "size": 37,
+      "sha256": "ea71ca766b1e614c93335781aef680af64d1bb0231dc78137e87f83a0d85169d",
+      "description": "Type record with kind=20 (> BTF_KIND_MAX=19).",
+      "library_allowed": false,
+      "expect": {
+        "code": "illegal_type_kind",
+        "offset": 28
+      },
+      "observed": {
+        "code": "illegal_type_kind",
+        "offset": 28
+      }
+    },
+    {
+      "id": "bad_void_member",
+      "file": "bad_void_member.btf",
+      "category": "illegal-void",
+      "verdict": "invalid",
+      "size": 67,
+      "sha256": "9c48bea02e33a17559ee76784b1ac7d574db77c9b3b40cd49869f76f113be77a",
+      "description": "STRUCT member references type id 0 (void) directly; member type field at offset 40.",
+      "library_allowed": false,
+      "expect": {
+        "code": "void_member_type",
+        "offset": 40
+      },
+      "observed": {
+        "code": "void_member_type",
+        "offset": 40
+      }
+    },
+    {
+      "id": "bad_nonpointer_cycle_direct",
+      "file": "bad_nonpointer_cycle_direct.btf",
+      "category": "non-pointer-cycle",
+      "verdict": "invalid",
+      "size": 63,
+      "sha256": "7fcf5b7252ffb3e5e7b6e2394719286276bddd06f24f5d68c22b7818fd65f47f",
+      "description": "struct self_rec { self_rec self; } direct value recursion with no PTR; closing member.type field at 40.",
+      "library_allowed": false,
+      "expect": {
+        "code": "non_pointer_cycle",
+        "offset": 40
+      },
+      "observed": {
+        "code": "non_pointer_cycle",
+        "offset": 40
+      }
+    },
+    {
+      "id": "bad_nonpointer_cycle_typedef",
+      "file": "bad_nonpointer_cycle_typedef.btf",
+      "category": "non-pointer-cycle",
+      "verdict": "invalid",
+      "size": 65,
+      "sha256": "0fb2f1dc17945e7a787b6bb4f919d31c44dcc6e6a7556f1bda2aad6419e44218",
+      "description": "Two TYPEDEF records ring A->B->A without a PTR; closing third word of id 2 at offset 44.",
+      "library_allowed": false,
+      "expect": {
+        "code": "non_pointer_cycle",
+        "offset": 44
+      },
+      "observed": {
+        "code": "non_pointer_cycle",
+        "offset": 44
+      }
+    },
+    {
+      "id": "bad_bitfield_out_of_range",
+      "file": "bad_bitfield_out_of_range.btf",
+      "category": "bitfield-oob",
+      "verdict": "invalid",
+      "size": 88,
+      "sha256": "7e2a381c9597b5c187fc07b22543fbb67fada18daa37c0827f89fd66eb4a4fc4",
+      "description": "Bitfield width 8 at bit offset 28 in a 32-bit container (ends at 36); member.offset field at 60.",
+      "library_allowed": false,
+      "expect": {
+        "code": "bitfield_out_of_range",
+        "offset": 60
+      },
+      "observed": {
+        "code": "bitfield_out_of_range",
+        "offset": 60
+      }
+    },
+    {
+      "id": "bad_bitfield_width",
+      "file": "bad_bitfield_width.btf",
+      "category": "bitfield-oob",
+      "verdict": "invalid",
+      "size": 87,
+      "sha256": "712419069eb730325e79136252acf678dc6af2be662b0700b1d95302200892cb",
+      "description": "Bitfield width 64 exceeds base INT width 32.",
+      "library_allowed": false,
+      "expect": {
+        "code": "bitfield_width_too_large",
+        "offset": 60
+      },
+      "observed": {
+        "code": "bitfield_width_too_large",
+        "offset": 60
+      }
+    },
+    {
+      "id": "bad_bitfield_tail",
+      "file": "bad_bitfield_tail.btf",
+      "category": "broken-tail",
+      "verdict": "invalid",
+      "size": 88,
+      "sha256": "1fce2e4df9e8015a074c67e1f78292a246f82a50d39f539a1594be84b6107838",
+      "description": "STRUCT vlen=2 but the second member is cut after 4 bytes; incomplete member starts at 64.",
+      "library_allowed": false,
+      "expect": {
+        "code": "member_truncated",
+        "offset": 64
+      },
+      "observed": {
+        "code": "member_truncated",
+        "offset": 64
+      }
+    },
+    {
+      "id": "bad_type_header_tail",
+      "file": "bad_type_header_tail.btf",
+      "category": "broken-tail",
+      "verdict": "invalid",
+      "size": 49,
+      "sha256": "253de8ed213aa74a1fe1afd50b870f095c75faa662565cdc96677c6db93abe4e",
+      "description": "Final 12-byte type header is truncated to 6 bytes.",
+      "library_allowed": false,
+      "expect": {
+        "code": "type_record_truncated",
+        "offset": 40
+      },
+      "observed": {
+        "code": "type_record_truncated",
+        "offset": 40
+      }
+    }
+  ]
+}

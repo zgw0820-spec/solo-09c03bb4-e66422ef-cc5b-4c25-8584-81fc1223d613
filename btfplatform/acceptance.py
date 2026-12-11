@@ -92,6 +92,17 @@ def free_port() -> int:
     return port
 
 
+def _orig_section_offset(obj_bytes: bytes, name: str) -> int:
+    """Return a section's sh_offset in an in-memory ELF byte blob."""
+    import tempfile
+    from btfplatform.elf import open_elf
+    tmp = tempfile.mktemp(suffix=".bpf.o")
+    with open(tmp, "wb") as f:
+        f.write(obj_bytes)
+    with open_elf(tmp) as elf:
+        return elf.section(name).offset
+
+
 # ---------------------------------------------------------------------------
 # Phase 1: engine / corpus
 # ---------------------------------------------------------------------------
@@ -515,6 +526,9 @@ def phase_http() -> None:
         st, _ = c.json("DELETE", "/api/v1/kernels/demo-b")
         check("kernel demo-b deleted", st == 200)
 
+        # eBPF .bpf.o CO-RE registry / binding / export acceptance.
+        phase_bpf(c, base, port)
+
     finally:
         proc.send_signal(signal.SIGTERM)
         try:
@@ -522,6 +536,173 @@ def phase_http() -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
+
+
+def phase_bpf(c: "Client", base: str, port: int) -> None:
+    """End-to-end checks for the .bpf.o CO-RE registry and export API."""
+    print("\n=== Phase 3: eBPF .bpf.o CO-RE acceptance ===")
+    import base64 as b64mod
+    from btfplatform import bpfsample
+
+    bpf_dir = SAMPLES_DIR / "bpf"
+    # Fixture catalog.
+    st, fx = c.json("GET", "/api/v1/bpf/fixtures")
+    ids = {e["id"] for e in fx.get("fixtures", [])}
+    check("bpf fixture catalog lists >=8 objects",
+          st == 200 and len(fx["fixtures"]) >= 8, f"got {len(ids)}")
+    for fid in ["bpf_valid_probe", "bpf_bad_machine", "bpf_bad_class",
+                "bpf_bad_section_overlap", "bpf_bad_section_oob",
+                "bpf_bad_rela_type", "bpf_bad_truncated", "bpf_bad_btf_ext_oob"]:
+        check(f"bpf fixture present: {fid}", fid in ids)
+
+    # Every defective BPF fixture is rejected with its manifest code/offset.
+    manifest = json.loads((bpf_dir / "manifest.json").read_text())
+    for e in manifest["fixtures"]:
+        if e["verdict"] != "invalid":
+            continue
+        raw = (bpf_dir / e["file"]).read_bytes()
+        st, rep = c.json("POST", "/api/v1/bpf/objects?name=x", raw,
+                         {"Content-Type": "application/octet-stream"})
+        exp = e.get("expect", {})
+        ok = st == 422 and rep["error"]["code"] == exp.get("code")
+        if exp.get("offset") is not None:
+            ok = ok and rep["error"].get("offset") == exp["offset"]
+        check(f"bpf register rejects {e['id']} -> {exp.get('code')}",
+              ok, f"st={st} {rep.get('error')}")
+
+    # Register two divergent kernels (a lacks the optional feature).
+    for kid, variant in (("bpf-ka", "a"), ("bpf-kb", "b")):
+        blob = (bpfsample.build_kernel_a() if variant == "a"
+                else bpfsample.build_kernel_b())
+        st, rep = c.json("POST", "/api/v1/kernels",
+                         {"id": kid, "name": kid,
+                          "btf_b64": b64mod.b64encode(blob).decode()})
+        check(f"register BPF kernel {kid}", st == 201, str(rep)[:200])
+
+    # Register the valid object from a raw octet-stream upload.
+    valid_path = bpf_dir / "bpf_valid_prog.bpf.o"
+    # The sandboxed filesystem can briefly hide a freshly written
+    # directory entry (readdir still lists it while a stat transiently
+    # returns ENOENT); retry with a short backoff instead of failing.
+    for _attempt in range(20):
+        if valid_path.exists():
+            break
+        time.sleep(0.25)
+    if not valid_path.exists():
+        check("bpf valid sample present on disk", False,
+              f"missing {valid_path}; dir={sorted(os.listdir(bpf_dir))}")
+        return
+    valid = valid_path.read_bytes()
+    st, rep = c.json("POST", "/api/v1/bpf/objects?id=bpf-obj1", valid,
+                     {"Content-Type": "application/octet-stream"})
+    check("register valid .bpf.o 201 with 9 core relos",
+          st == 201 and rep["object"]["core_relo_count"] == 9, str(rep)[:200])
+    oid = "bpf-obj1"
+
+    # Raw byte identity.
+    st, _h, got = c.request("GET", f"/api/v1/bpf/objects/{oid}/raw")
+    check("bpf object raw bytes identical",
+          st == 200 and hashlib.sha256(got).hexdigest()
+          == hashlib.sha256(valid).hexdigest())
+
+    # Atomic multi-kernel bind; kernel a records optional_missing feature.
+    st, rep = c.json("POST", f"/api/v1/bpf/objects/{oid}/bindings",
+                     {"kernel_ids": ["bpf-ka", "bpf-kb"]})
+    check("bpf atomic multi-kernel bind 201",
+          st == 201 and set(rep["kernel_ids"]) == {"bpf-ka", "bpf-kb"},
+          str(rep)[:300])
+    ka = {(r["path"], r["kind"]): r for r in rep["resolutions"]["bpf-ka"]}
+    kb = {(r["path"], r["kind"]): r for r in rep["resolutions"]["bpf-kb"]}
+    check("kernel-a optional feature EXISTS -> 0",
+          ka[("net_dev.feature", 2)]["status"] == "optional_missing"
+          and ka[("net_dev.feature", 2)]["value"] == 0, str(ka.get(("net_dev.feature", 2))))
+    check("kernel-a feature offset -> 0 + poisoned companion",
+          ka[("net_dev.feature", 0)]["value"] == 0
+          and ka[("net_dev.feature", 0)]["poisoned_insn_offsets"],
+          str(ka.get(("net_dev.feature", 0))))
+    check("kernel-b feature present offset 24 / exists 1",
+          kb[("net_dev.feature", 0)]["value"] == 24
+          and kb[("net_dev.feature", 2)]["value"] == 1,
+          str(kb.get(("net_dev.feature", 0))))
+    check("bpf name field shifts to 32 on kernel b",
+          kb[("net_dev.name", 0)]["value"] == 32)
+    check("bpf deref+anon paths resolve (stats->packets, inner_a)",
+          any("stats" in p and "packets" in p for p, _k in ka)
+          and any("inner_a" in p for p, _k in ka),
+          f"keys={sorted(ka)}")
+
+    # In-use object cannot be deleted.
+    st, rep = c.json("DELETE", f"/api/v1/bpf/objects/{oid}")
+    check("bound bpf object delete -> 409",
+          st == 409 and rep["error"]["code"] == "resource_bound", str(rep)[:200])
+
+    # Export for both kernels: streaming binary and JSON manifest.
+    st, hdr, exp_a = c.request(
+        "GET", f"/api/v1/bpf/objects/{oid}/export?kernel_id=bpf-ka")
+    check("bpf export GET 200 length matches",
+          st == 200 and int(hdr.get("Content-Length", 0)) == len(exp_a),
+          f"st={st}")
+    check("bpf export clears core relos header",
+          hdr.get("X-BPF-Core-Relos-Cleared") == "9"
+          and hdr.get("X-BTF-Consistent") == "1", str(hdr))
+    # The exported object re-parses with no core_relos and keeps rela bytes.
+    from btfplatform.elf import open_elf
+    from btfplatform.bpfobj import parse_btf_ext
+    tmp = Path(tempfile.mkdtemp()) / "exp.bpf.o"
+    tmp.write_bytes(exp_a)
+    with open_elf(str(tmp)) as ef:
+        ext = ef.section(".BTF.ext")
+        check("exported .BTF.ext has no core_relos",
+              parse_btf_ext(ef.section_bytes(ext)).core_relo == [])
+        check("export retains func/line info blocks",
+              len(parse_btf_ext(ef.section_bytes(ext)).func_info) == 2)
+        # Untouched rela section keeps identical bytes at the same offset.
+        rn = ".relasocket_prog"
+        sec = ef.section(rn)
+        check("export rela section bytes+offset preserved",
+              sec.offset == _orig_section_offset(valid, rn)
+              and ef.section_bytes(sec)
+              == valid[sec.offset:sec.offset + sec.size])
+    st, rep = c.json("POST", f"/api/v1/bpf/objects/{oid}/export",
+                     {"kernel_id": "bpf-kb"})
+    check("bpf export JSON manifest consistent",
+          st == 200 and rep["report"]["consistency"]
+          ["all_relocations_consistent"], str(rep)[:200])
+
+    # Slow BPF download must not block an unrelated registry change.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    # Register a throwaway object to delete during the slow transfer.
+    st, rep = c.json("POST", "/api/v1/bpf/objects?id=bpf-slow", valid,
+                     {"Content-Type": "application/octet-stream"})
+    big_fix = (SAMPLES_DIR / "valid_32mb.btf")
+    conn.request("GET", "/api/v1/fixtures/valid_32mb/raw")
+    resp = conn.getresponse()
+    first = resp.read(65536)
+    check("slow 32MiB download started for bpf test",
+          resp.status == 200 and len(first) == 65536)
+    time.sleep(1.0)
+    t0 = time.time()
+    st, _del = c.json("DELETE", "/api/v1/bpf/objects/bpf-slow", timeout=15)
+    elapsed = time.time() - t0
+    check("bpf registry delete proceeds during slow download (<5s)",
+          st == 200 and elapsed < 5, f"elapsed={elapsed:.2f}s")
+    try:
+        while resp.read(1 << 20):
+            pass
+    except Exception:
+        pass
+    conn.close()
+
+    # Cleanup: unbind then delete object and kernels.
+    for kid in ("bpf-ka", "bpf-kb"):
+        st, _ = c.json("DELETE",
+                       f"/api/v1/bpf/objects/{oid}/bindings/{kid}")
+        check(f"unbind bpf {kid}", st == 200)
+    st, _ = c.json("DELETE", f"/api/v1/bpf/objects/{oid}")
+    check("bpf object deleted after unbind", st == 200)
+    for kid in ("bpf-ka", "bpf-kb"):
+        st, _ = c.json("DELETE", f"/api/v1/kernels/{kid}")
+        check(f"bpf kernel {kid} deleted", st == 200)
 
 
 def main() -> int:

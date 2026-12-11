@@ -35,6 +35,9 @@ from typing import Any, Optional
 
 from . import __version__
 from .btf import BtfError, BTF_MAGIC
+from .bpfstore import BpfBindingRejected
+from .bpfobj import BpfObjectError
+from .elf import ElfError
 from .library import AdmissionError
 from .resolve import OrderRejected, PathError, resolve_order
 from .trimmer import export_bundle
@@ -78,6 +81,18 @@ ROUTE_CATALOG = [
     ("POST", "/api/v1/probes/<id>/bindings", "atomically bind to kernel(s)"),
     ("DELETE", "/api/v1/probes/<id>/bindings/<kid>", "unbind kernel"),
     ("GET", "/api/v1/probes/<id>/resolution", "resolved offsets for a kernel"),
+    ("GET", "/api/v1/bpf/fixtures", "shipped .bpf.o fixture catalog"),
+    ("GET", "/api/v1/bpf/fixtures/<id>/raw", "download a .bpf.o fixture"),
+    ("POST", "/api/v1/bpf/objects", "register a .bpf.o object"),
+    ("GET", "/api/v1/bpf/objects", "list registered .bpf.o objects"),
+    ("GET", "/api/v1/bpf/objects/<id>", "object detail + bindings"),
+    ("DELETE", "/api/v1/bpf/objects/<id>", "delete object (409 while bound)"),
+    ("GET", "/api/v1/bpf/objects/<id>/raw", "download original object bytes"),
+    ("POST", "/api/v1/bpf/objects/<id>/bindings", "atomic multi-kernel CO-RE bind"),
+    ("DELETE", "/api/v1/bpf/objects/<id>/bindings/<kid>", "unbind a kernel"),
+    ("GET", "/api/v1/bpf/objects/<id>/resolution", "CO-RE resolution for a kernel"),
+    ("GET", "/api/v1/bpf/objects/<id>/export", "export relocated .bpf.o for a kernel"),
+    ("POST", "/api/v1/bpf/objects/<id>/export", "export manifest JSON"),
 ]
 
 ALIASES = {
@@ -363,6 +378,8 @@ class BtfHandler(BaseHTTPRequestHandler):
             self._route(method, path)
         except AdmissionError as e:
             self._send_json({"ok": False, "error": e.error}, status=e.status)
+        except BpfBindingRejected as e:
+            self._send_json({"ok": False, "error": e.to_dict()}, status=422)
         except BindingRejected as e:
             self._send_json({"ok": False, "error": e.to_dict()}, status=422)
         except OrderRejected as e:
@@ -537,6 +554,71 @@ class BtfHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": True, "probe": s.get_probe(pid)})
             if method == "DELETE":
                 return self._send_json({"ok": True, **s.delete_probe(pid)})
+
+        # eBPF .bpf.o objects ------------------------------------------------
+        return self._route_bpf(method, path, q)
+
+    def _route_bpf(self, method: str, path: str, q: dict) -> None:
+        s = self.store
+        # Fixture catalog.
+        if path == "/api/v1/bpf/fixtures" and method == "GET":
+            return self._send_json(
+                {"ok": True, "fixtures": s.library.list_bpf_fixtures()})
+        m = re.fullmatch(r"/api/v1/bpf/fixtures/([A-Za-z0-9_.-]+)/raw", path)
+        if m and method == "GET":
+            p = s.library.bpf_fixture_path(m.group(1))
+            return self._stream_file(p, "application/octet-stream",
+                                     filename=p.name)
+
+        # Object registry.
+        if path == "/api/v1/bpf/objects" and method == "GET":
+            return self._send_json({"ok": True, "objects": s.bpf.list_objects()})
+        if path == "/api/v1/bpf/objects" and method == "POST":
+            return self._handle_bpf_register()
+
+        m = re.fullmatch(
+            r"/api/v1/bpf/objects/([A-Za-z0-9_.-]+)"
+            r"(/raw|/export|/resolution)?", path)
+        if m:
+            oid, sub = m.group(1), m.group(2)
+            if method == "GET" and sub == "/raw":
+                p = s.bpf.blob_path(oid)
+                return self._stream_file(p, "application/octet-stream",
+                                         filename=f"{oid}.bpf.o")
+            if method == "GET" and not sub:
+                return self._send_json({"ok": True, "object": s.bpf.get_object(oid)})
+            if method == "DELETE" and not sub:
+                return self._send_json({"ok": True, **s.bpf.delete_object(oid)})
+            if method == "GET" and sub == "/resolution":
+                kid = q.get("kernel_id")
+                if not kid:
+                    raise ValueError("query parameter kernel_id is required")
+                return self._send_json(
+                    {"ok": True, **s.bpf.resolution_for(oid, kid)})
+            if sub == "/export" and method in ("GET", "POST"):
+                kid = q.get("kernel_id")
+                if method == "GET" and not kid:
+                    raise ValueError(
+                        "query parameter kernel_id is required for GET export")
+                return self._handle_bpf_export(oid, kid, method)
+
+        m = re.fullmatch(
+            r"/api/v1/bpf/objects/([A-Za-z0-9_.-]+)/bindings(?:/([A-Za-z0-9_.-]+))?",
+            path)
+        if m:
+            oid, kid = m.group(1), m.group(2)
+            if method == "POST" and kid is None:
+                obj = self._read_json()
+                kids = obj.get("kernel_ids")
+                if kids is None and obj.get("kernel_id"):
+                    kids = [obj["kernel_id"]]
+                if not kids:
+                    raise ValueError("kernel_ids (or kernel_id) is required")
+                result = s.bpf.bind_object(oid, [str(k) for k in kids])
+                return self._send_json({"ok": True, **result}, status=201)
+            if method == "DELETE" and kid is not None:
+                return self._send_json(
+                    {"ok": True, **s.bpf.unbind_object(oid, kid)})
 
         self._error(404, "route_not_found", f"no route for {method} {path}",
                     routes=len(ROUTE_CATALOG))
@@ -799,6 +881,82 @@ class BtfHandler(BaseHTTPRequestHandler):
                 "X-BTF-Type-Count": str(manifest["exported_type_count"]),
                 "X-BTF-SHA256": manifest.get("sha256") or "",
                 "X-BTF-Consistent": "1" if consistency["all_relocations_consistent"] else "0",
+            })
+
+    # -- BPF .bpf.o route handlers -----------------------------------------
+
+    def _handle_bpf_register(self) -> None:
+        q = self._query()
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if ctype.startswith("multipart/form-data"):
+            payload, fields = self._multipart_part()
+            if fields.get("fixture_id"):
+                return self._adopt_bpf_fixture(str(fields["fixture_id"]),
+                                               fields.get("name"))
+            meta = self.store.bpf.register_object(
+                str(fields.get("name") or q.get("name") or "bpf-object"),
+                object_id=fields.get("id") or q.get("id"),
+                description=str(fields.get("description", "")),
+                data=payload)
+            return self._send_json({"ok": True, "object": meta}, status=201)
+        if "application/json" in ctype:
+            obj = self._read_json()
+            if obj.get("fixture_id"):
+                return self._adopt_bpf_fixture(
+                    str(obj["fixture_id"]), obj.get("name"),
+                    object_id=obj.get("id"))
+            data = self._btf_from_json(obj)
+            if data is None:
+                raise ValueError("bpf registration needs raw bytes, btf_b64/"
+                                 "hex or fixture_id")
+            meta = self.store.bpf.register_object(
+                str(obj.get("name") or obj.get("id") or "bpf-object"),
+                object_id=obj.get("id"),
+                description=str(obj.get("description", "")), data=data)
+            return self._send_json({"ok": True, "object": meta}, status=201)
+        name = q.get("name") or "bpf-object"
+        oid = q.get("id")
+        spool, size, _sha = self._spool_raw()
+        meta = self.store.bpf.register_object(
+            name, object_id=oid, description=q.get("description", ""),
+            spool_path=spool)
+        return self._send_json({"ok": True, "object": meta,
+                                "received_size": size}, status=201)
+
+    def _adopt_bpf_fixture(self, fixture_id: str,
+                           name: Optional[str],
+                           object_id: Optional[str] = None) -> None:
+        p = self.store.library.bpf_fixture_path(fixture_id)
+        data = p.read_bytes()
+        meta = self.store.bpf.register_object(
+            name or fixture_id, object_id=object_id,
+            description=f"adopted from BPF fixture {fixture_id}", data=data)
+        self._send_json({"ok": True, "object": meta}, status=201)
+
+    def _handle_bpf_export(self, oid: str, kid: str, method: str) -> None:
+        if method == "POST":
+            obj = self._read_json() or {}
+            kernel_id = obj.get("kernel_id") or kid
+            data, report = self.store.bpf.export_object(oid, kernel_id)
+            return self._send_json(
+                {"ok": True, "object_id": oid, "kernel_id": kernel_id,
+                 "size": len(data), "sha256": report["sha256"],
+                 "download": f"/api/v1/bpf/objects/{oid}/export"
+                             f"?kernel_id={kernel_id}",
+                 "report": report})
+        # GET: stream the relocated .bpf.o.
+        data, report = self.store.bpf.export_object(oid, kid)
+        self._stream_bytes_chunks(
+            data, "application/octet-stream",
+            filename=f"{oid}-{kid}.bpf.o",
+            extra_headers={
+                "X-BPF-Object": oid,
+                "X-BPF-Kernel": kid,
+                "X-BPF-Core-Relos-Cleared": str(report["core_relos_cleared"]),
+                "X-BPF-SHA256": report["sha256"],
+                "X-BTF-Consistent": "1"
+                if report["consistency"]["all_relocations_consistent"]
+                else "0",
             })
 
     def _index_html(self) -> None:

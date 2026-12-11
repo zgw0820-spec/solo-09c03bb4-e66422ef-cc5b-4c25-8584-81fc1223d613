@@ -1,0 +1,144 @@
+{
+  "format": "btf-platform-bpf-samples/v1",
+  "e_machine": 247,
+  "e_type": 1,
+  "fixtures": [
+    {
+      "id": "bpf_valid_probe",
+      "file": "bpf_valid_prog.bpf.o",
+      "category": "legal",
+      "verdict": "valid",
+      "size": 1933,
+      "sha256": "8d1db94af74138746710b433634fa56186ab78d2d4fa986a58cc6387b22b63b1",
+      "description": "Legal EM_BPF ET_REL object: two exec sections, .BTF + .BTF.ext with 16-byte core_relos, anonymous member, PTR deref and an optional feature field guarded by FIELD_EXISTS.",
+      "expect": {
+        "code": null,
+        "offset": null
+      },
+      "core_relo_count": 9,
+      "exec_sections": [
+        "socket_prog",
+        "xdp_prog"
+      ]
+    },
+    {
+      "id": "bpf_bad_machine",
+      "file": "bpf_bad_machine.bpf.o",
+      "category": "bad-header",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "97f82c0e1e8b080c1f4b97ac502b90d09c31b8b593ed8cac86482fb52257be71",
+      "description": "e_machine rewritten to EM_X86_64(62) instead of EM_BPF.",
+      "expect": {
+        "code": "elf_bad_machine",
+        "offset": 18
+      },
+      "observed": {
+        "code": "elf_bad_machine",
+        "offset": 18
+      }
+    },
+    {
+      "id": "bpf_bad_class",
+      "file": "bpf_bad_class.bpf.o",
+      "category": "bad-header",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "81f4ed67f29b449e1a448c88a8d75b24ec45787592f6c24337a4414ed65775f4",
+      "description": "EI_CLASS rewritten to ELFCLASS32(1).",
+      "expect": {
+        "code": "elf_bad_class",
+        "offset": 4
+      },
+      "observed": {
+        "code": "elf_bad_class",
+        "offset": 4
+      }
+    },
+    {
+      "id": "bpf_bad_section_overlap",
+      "file": "bpf_bad_section_overlap.bpf.o",
+      "category": "section-overlap",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "b4e3242245c0e0142204d15b5131cb0d873cec1f2fa460aadbac334014f3fcf3",
+      "description": "Two executable sections claim overlapping file ranges.",
+      "expect": {
+        "code": "elf_sections_overlap",
+        "offset": 64
+      },
+      "observed": {
+        "code": "elf_sections_overlap",
+        "offset": 64
+      }
+    },
+    {
+      "id": "bpf_bad_section_oob",
+      "file": "bpf_bad_section_oob.bpf.o",
+      "category": "section-oob",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "351e2caa9378baadb5add0846dd70d2dcdfbc164646de6b997419521044eae9a",
+      "description": "A section sh_size is inflated past end of object.",
+      "expect": {
+        "code": "elf_section_oob",
+        "offset": 1381
+      },
+      "observed": {
+        "code": "elf_section_oob",
+        "offset": 1381
+      }
+    },
+    {
+      "id": "bpf_bad_rela_type",
+      "file": "bpf_bad_rela_type.bpf.o",
+      "category": "bad-relo",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "2fdf10882d2c6f8bde87e7a7cebaf6ac88c6cb4726a5f1d76ecb68a0e1a63345",
+      "description": "An Elf64_Rela uses an unsupported BPF relocation type.",
+      "expect": {
+        "code": "bpf_bad_rela_type",
+        "offset": 216
+      },
+      "observed": {
+        "code": "bpf_bad_rela_type",
+        "offset": 216
+      }
+    },
+    {
+      "id": "bpf_bad_truncated",
+      "file": "bpf_bad_truncated.bpf.o",
+      "category": "truncated",
+      "verdict": "invalid",
+      "size": 1389,
+      "sha256": "b9f48cb3799d51b4144fb140008d6806b779825a855a16ffafe23f6a95589055",
+      "description": "File truncated inside the section-header table.",
+      "expect": {
+        "code": "elf_shtable_truncated",
+        "offset": 1293
+      },
+      "observed": {
+        "code": "elf_shtable_truncated",
+        "offset": 1293
+      }
+    },
+    {
+      "id": "bpf_bad_btf_ext_oob",
+      "file": "bpf_bad_btf_ext_oob.bpf.o",
+      "category": "bad-btf-ext",
+      "verdict": "invalid",
+      "size": 1933,
+      "sha256": "304d5b25beada0c8338b7bde2e297441c95813eaf7bf8fad0e8664d6d474d04e",
+      "description": "BTF.ext core_relo length inflated beyond the section.",
+      "expect": {
+        "code": "btf_ext_core_oob",
+        "offset": 112
+      },
+      "observed": {
+        "code": "btf_ext_core_oob",
+        "offset": 112
+      }
+    }
+  ]
+}

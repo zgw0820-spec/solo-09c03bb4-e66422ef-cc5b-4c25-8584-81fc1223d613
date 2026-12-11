@@ -8,6 +8,7 @@ export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
 echo "==> regenerating sample corpus (with built-in validator self-check)"
 python3 -m btfplatform.samplegen --out "$ROOT/samples"
+python3 -m btfplatform.bpfsample --out "$ROOT/samples/bpf"
 
 echo "==> unit tests"
 python3 -m unittest discover -s tests -p 'test_*.py' -v

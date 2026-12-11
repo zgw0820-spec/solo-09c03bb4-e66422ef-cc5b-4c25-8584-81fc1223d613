@@ -12,6 +12,10 @@ resolve    - root-composite field path resolution (``.`` / ``->``, bit offsets)
 trimmer    - merged minimal legal BTF export with FWD rewriting
 library    - persisted sample library with the 7-kind admission gate
 store      - kernels / probes / bindings persistence and domain operations
+elf        - bounded ELF64 little-endian (EM_BPF=247) object parser/rebuilder
+bpfobj     - .bpf.o CO-RE relocation engine (16-byte core_relo, three kinds)
+bpfstore   - .bpf.o registry, atomic multi-kernel bind/unbind and export
+bpfsample  - deterministic legal and defective .bpf.o object corpus
 server     - stdlib HTTP/JSON service
 cli        - command line interface
 """

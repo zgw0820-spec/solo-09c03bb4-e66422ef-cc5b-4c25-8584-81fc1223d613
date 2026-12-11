@@ -695,6 +695,7 @@ class BtfWriter:
     def __init__(self):
         self.strings = bytearray(b"\x00")
         self._str_off: dict[bytes, int] = {b"": 0}
+        self._raw_off: dict[bytes, int] = {}
         self.records: list[bytes] = []  # fully encoded type records
 
     def add_string(self, name: "str | bytes") -> int:
@@ -710,6 +711,22 @@ class BtfWriter:
         off = len(self.strings)
         self.strings += raw + b"\x00"
         self._str_off[raw] = off
+        return off
+
+    def add_raw_string(self, raw: bytes) -> int:
+        """Store a binary CO-RE access string in the string table.
+
+        Unlike :meth:`add_string`, the blob may contain embedded NUL bytes
+        (the root slot and member indexes are raw u32 words).  The blob is
+        stored verbatim and a *dedicated* NUL terminator is always appended,
+        even when the payload itself ends in NUL, so back-to-back access
+        strings stay delimited and decodable.  Each call allocates its own
+        slot and never interns against ordinary C names.
+        """
+        raw = bytes(raw)
+        off = len(self.strings)
+        self.strings += raw + b"\x00"
+        self._raw_off[raw] = off
         return off
 
     def _append(self, name_off: int, info: int, third: int,

@@ -123,6 +123,13 @@ def cmd_trim(args) -> int:
     return 0 if consistency["all_relocations_consistent"] else 3
 
 
+def cmd_gen_bpf_samples(args) -> int:
+    from .bpfsample import generate_bpf_samples
+    m = generate_bpf_samples(args.out)
+    print(f"generated {len(m['fixtures'])} eBPF .bpf.o fixtures in {args.out}")
+    return 0
+
+
 def cmd_serve(args) -> int:
     from .server import main as serve_main
     argv = ["--host", args.host, "--port", str(args.port),
@@ -144,10 +151,16 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--lint", action="store_true", help="include deep warnings")
     pv.set_defaults(func=cmd_verify)
 
-    pg = sub.add_parser("gen-samples", help="generate the sample corpus")
+    pg = sub.add_parser("gen-samples", help="generate the BTF sample corpus")
     pg.add_argument("--out", default=SAMPLES_DIR)
     pg.add_argument("--no-large", action="store_true")
     pg.set_defaults(func=cmd_gen_samples)
+
+    pb = sub.add_parser("gen-bpf-samples",
+                        help="generate the eBPF .bpf.o object corpus")
+    pb.add_argument("--out",
+                    default=os.path.join(SAMPLES_DIR, "bpf"))
+    pb.set_defaults(func=cmd_gen_bpf_samples)
 
     pf = sub.add_parser("fixtures", help="list shipped fixtures")
     pf.add_argument("--data-dir", default=None)

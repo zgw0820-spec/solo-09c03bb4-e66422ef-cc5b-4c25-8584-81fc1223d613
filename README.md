@@ -74,11 +74,15 @@ bash scripts/acceptance.sh
 │   ├── resolve.py            # . / -> 路径解析、位偏移/位宽/对齐、整单拒收
 │   ├── trimmer.py            # 合并裁剪、FWD 改写、重定位一致性比对
 │   ├── store.py              # 内核/探针/绑定持久化与原子多内核绑定
+│   ├── elf.py                # 有界 ELF64 小端（EM_BPF=247）对象解析/节保持重建
+│   ├── bpfobj.py             # .bpf.o CO-RE 重定位引擎（16B core_relo，三类）
+│   ├── bpfstore.py           # .bpf.o 登记、原子多内核绑定/解绑与导出
+│   ├── bpfsample.py          # 8 个确定性 .bpf.o 合法/坏样本（生成时自检）
 │   ├── server.py             # stdlib ThreadingHTTPServer JSON API
-│   ├── cli.py                # verify / gen-samples / resolve / trim / serve
-│   └── acceptance.py         # 116 项端到端验收（自启子进程）
-├── samples/                  # 随交付的 .btf 样本 + manifest.json（含 32MiB 包）
-├── tests/                    # 38 个 unittest
+│   ├── cli.py                # verify / gen-samples / gen-bpf-samples / resolve / trim / serve
+│   └── acceptance.py         # 156 项端到端验收（自启子进程）
+├── samples/                  # 24 个 .btf 样本（含 32MiB 包）+ bpf/ 下 8 个 .bpf.o
+├── tests/                    # 55 个 unittest
 └── scripts/
     ├── acceptance.py         # 验收入口
     └── acceptance.sh        # 样本 + 单测 + E2E
@@ -323,6 +327,65 @@ GET    /api/v1/probes/<pid>/resolution?kernel_id=demo-a
 内核 A/B 是同名异布局样本：例如 `spin` 在 A 为 bit 192、在 B 为 bit 256；
 同一探针绑两内核时分别解析、分别导出，互不串偏移。
 
+### 4.6 eBPF `.bpf.o` 登记、多内核 CO-RE 绑定与导出
+
+目标机缺少加载器时，平台可直接消费 **64 位小端、`ET_REL`、`EM_BPF=247`** 的
+eBPF 可重定位对象（`.bpf.o`）。对象必须含至少一个可执行节（`SHF_EXECINSTR`
+PROGBITS）、一个 `.BTF` 节和一个 `.BTF.ext` 节（BTF magic `0xEB9F` v1，
+`core_relo_rec_size=16`）。原有 BTF 接口全部保留，以下为新增 API。
+
+```bash
+GET    /api/v1/bpf/fixtures                          # 8 个内置 .bpf.o 样本目录
+GET    /api/v1/bpf/fixtures/<id>/raw                  # 下载样本对象
+POST   /api/v1/bpf/objects                            # 登记对象（raw / JSON b64 / 样本采用）
+GET    /api/v1/bpf/objects                            # 列表
+GET    /api/v1/bpf/objects/<id>                       # 元数据 + 绑定
+GET    /api/v1/bpf/objects/<id>/raw                   # 原始字节（sha256 不变）
+DELETE /api/v1/bpf/objects/<id>                       # 在用（被绑）禁删 -> 409
+POST   /api/v1/bpf/objects/<id>/bindings
+  {"kernel_ids":["bpf-ka","bpf-kb"]}                 # 原子多内核 CO-RE 绑定
+DELETE /api/v1/bpf/objects/<id>/bindings/<kid>       # 解绑
+GET    /api/v1/bpf/objects/<id>/resolution?kernel_id=bpf-ka
+GET    /api/v1/bpf/objects/<id>/export?kernel_id=bpf-ka     # 流式下载导出件
+POST   /api/v1/bpf/objects/<id>/export  {"kernel_id":"bpf-kb"}  # JSON 清单
+```
+
+**CO-RE 语义（`bpfobj.py`）。** 每条 16 字节 `core_reloc` 记录的
+`access_str_off` 指向 `.BTF` 字符串节中的 u32 访问序列：首槽为根（`0` 表示经
+ELF 符号定位的具名复合根，非 0 为显式 type id），其后是按序号选择的**具名成员**，
+自动穿透匿名 STRUCT/UNION、TYPEDEF/CONST/VOLATILE/RESTRICT，并在 PTR 成员处
+解引用进入目标复合。末级必须是**非位域 INT 或 PTR**。处理三类重定位：
+
+| kind | 含义 | 写入值 |
+|---|---|---|
+| 0 `FIELD_BYTE_OFFSET` | 字节偏移 | 字段字节偏移，须落在**有符号 16 位**立即数范围内 |
+| 1 `FIELD_BYTE_SIZE` | 字节宽 | 字段宽度（INT 取 size，PTR 固定 8 字节） |
+| 2 `FIELD_EXISTS` | 存在标志 | 存在写 1，缺失写 0 |
+
+**可选字段（内核缺字段）规则。** 多内核绑定是原子整单：先对每个内核解析全部
+重定位，任一硬失败（无存在标志的缺字段、根缺失、歧义、越界、16 位偏移溢出、
+内核侧末级变成位域）即 `422 bpf_order_rejected`，对象与绑定均不落库。若某路径
+在**同一可执行节内存在对应的 `FIELD_EXISTS(2)` 存在标志**，则该内核缺该字段时
+放行：存在标志写 0、同路径其余指令立即数写 0，且把其 LD_IMM64 配对的高 32 位
+伴生指令改写为非法操作码 `0xFF`；否则按歧义/越界整批退回。
+
+**导出件（`export_object`）。** 对单个内核重建对象：
+
+1. 可执行节写入新指令（立即数重定位 + 可选字段的非法操作码伴生指令）；
+2. `.BTF` 换成仅包含命中字段访问闭包的最小合法合并 BTF（复用 `trimmer`，
+   导出后重解析复验，`all_relocations_consistent=true`）；
+3. `.BTF.ext` 清空 `core_reloc`（`core_relo_len=0`），但 func_info/line_info
+   字节原样保留；
+4. 其余所有节（含 `.rela*`、`.strtab`、`.symtab`、`.shstrtab`）**保留原字节且
+   节偏移不变**，导出件可被同一 ELF 解析器重新复验。
+
+内置 `.bpf.o` 样本（`samples/bpf/`，由 `python -m btfplatform.bpfsample` 生成，
+8 个）覆盖：合法双节探针（匿名成员、PTR 解引用、可选字段三类重定位）与坏头架构
+（`elf_bad_machine`/`elf_bad_class`）、节重叠（`elf_sections_overlap`）、节越界
+（`elf_section_oob`）、坏重定位（`bpf_bad_rela_type`）、截断
+（`elf_shtable_truncated`）、BTF.ext 越界（`btf_ext_core_oob`）；每个坏样本的
+期望错误码/偏移在 manifest 中并由生成器自检。
+
 ---
 
 ## 5. 裁剪导出语义（`trimmer.py`）
@@ -381,6 +444,7 @@ GET    /api/v1/probes/<pid>/resolution?kernel_id=demo-a
 
 ```bash
 python -m btfplatform.cli gen-samples --out samples [--no-large]
+python -m btfplatform.cli gen-bpf-samples --out samples/bpf
 python -m btfplatform.cli verify samples/bad_magic_swapped.btf [--lint]
 # 退出码：0 合法；2 核验失败
 python -m btfplatform.cli fixtures
@@ -397,15 +461,18 @@ python -m btfplatform.cli serve --port 8080 [--seed]
 ## 8. 测试
 
 ```bash
-PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_*.py' -v   # 38 tests
-python3 scripts/acceptance.py                                          # 116 E2E checks
+PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_*.py' -v   # 55 tests
+python3 scripts/acceptance.py                                          # 156 E2E checks
 bash scripts/acceptance.sh                                             # 样本+单测+E2E 全流程
 ```
 
 覆盖：样本契约与全部期望偏移、七类闸门（含 multipart 上传）、PTR 环允许/非指针环拒绝、位域
 越界/宽度/断尾、匿名穿透与位累加、修饰穿透、`. ` / `->` 语义、歧义/缺失/失配、
 原子整单拒收、绑定禁删、导出 FWD 改写/删除/环保留/重定位一致、HTTP 全链路、
-别名路由、坏包洪水、32MiB 内存、慢下载并发删除。
+别名路由、坏包洪水、32MiB 内存、慢下载并发删除；以及 `.bpf.o` 的 ELF 坏头/节重叠
+越界/坏重定位/截断拒绝、16 字节 core_relo 解码、匿名与 PTR 解引用访问、可选字段
+存在标志/写 0/非法操作码伴生、原子多内核绑定整批退回、在用禁删、导出节字节与偏移
+保持及 core_relo 清空复验。
 
 ## 9. 格式依据
 
@@ -414,6 +481,11 @@ bash scripts/acceptance.sh                                             # 样本+
 - Linux `kernel/bpf/btf.c` v7.0 的头/节检查（节越界、重叠、间隙、尾数据、
   字符串首尾 NUL、string 节位于末尾）、STRUCT/位域成员边界与 FUNC_PROTO
   末参 0 为 vararg 等语义。
+- `include/uapi/linux/elf.h` / `elf-em.h`（ELF64 头与节头布局、`ET_REL`、
+  `EM_BPF=247`、`SHT_RELA` 与 24 字节 `Elf64_Rela`）与 `struct bpf_insn`
+  （8 字节指令、`BPF_LD|BPF_IMM|BPF_DW=0x18` 双字立即数）。
+- libbpf `enum bpf_core_relo_kind`（byte-offset 0 / byte-size 1 /
+  field-exists 2）与 `.BTF.ext` 的 func_info/line_info/core_reloc 块布局。
 
 本服务是题目要求的**独立 BTF v1 包**核验/裁剪实现；不依赖 libbpf/bpftool/
 内核 BPF 子系统，可在无特权、无 BPF 的容器中运行。

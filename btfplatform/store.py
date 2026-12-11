@@ -105,6 +105,9 @@ class PlatformStore:
         self._state.setdefault("kernels", {})
         self._state.setdefault("probes", {})
         self._state.setdefault("bindings", [])
+        # eBPF .bpf.o object registry + multi-kernel CO-RE bindings.
+        from .bpfstore import BpfObjectStore
+        self.bpf = BpfObjectStore(self.data_dir, self)
 
     # -- persistence --------------------------------------------------------
 
@@ -122,6 +125,7 @@ class PlatformStore:
                 "bindings": len(self._state["bindings"]),
                 "library_samples": len(self.library.list_samples()),
                 "fixtures": len(self.library.list_fixtures()),
+                **self.bpf.stats(),
             }
 
     # -- kernels -------------------------------------------------------------

@@ -237,3 +237,27 @@ class SampleLibrary:
 
     def verify_fixture_bytes(self, fid: str) -> dict:
         return verify_path(str(self.fixture_path(fid)), compute_hash=False)
+
+    # -- BPF .bpf.o fixture catalog (shipped under samples/bpf) ------------
+
+    def bpf_fixtures_manifest(self) -> dict:
+        mp = self.fixtures_dir / "bpf" / "manifest.json"
+        if mp.exists():
+            return json.loads(mp.read_text("utf-8"))
+        return {"fixtures": []}
+
+    def list_bpf_fixtures(self) -> list[dict]:
+        return self.bpf_fixtures_manifest().get("fixtures", [])
+
+    def get_bpf_fixture(self, fid: str) -> dict:
+        for e in self.list_bpf_fixtures():
+            if e["id"] == fid:
+                return e
+        raise KeyError(f"bpf fixture not found: {fid}")
+
+    def bpf_fixture_path(self, fid: str) -> Path:
+        entry = self.get_bpf_fixture(fid)
+        p = self.fixtures_dir / "bpf" / entry["file"]
+        if not p.is_file():
+            raise FileNotFoundError(p)
+        return p
